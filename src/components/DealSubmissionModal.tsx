@@ -1,6 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { LoanCategory, ProjectFinanceCalculation } from '../types';
-import { X, UploadCloud, CheckCircle, ArrowRight } from 'lucide-react';
+import { X, UploadCloud, CheckCircle, ArrowRight, Mail, Copy, Check, ExternalLink } from 'lucide-react';
+
+const CREDIT_DESK_EMAIL = 'steven@capital61.com.au';
 
 interface DealSubmissionModalProps {
   isOpen: boolean;
@@ -8,6 +10,12 @@ interface DealSubmissionModalProps {
   initialCategory?: LoanCategory;
   prefillData?: Partial<ProjectFinanceCalculation>;
 }
+
+const CATEGORY_LABELS: Record<LoanCategory, string> = {
+  project_finance: 'Project Finance',
+  business_loan: 'Business Loan',
+  home_loan: 'Home Loan',
+};
 
 export const DealSubmissionModal: React.FC<DealSubmissionModalProps> = ({
   isOpen,
@@ -19,6 +27,11 @@ export const DealSubmissionModal: React.FC<DealSubmissionModalProps> = ({
   const [step, setStep] = useState<'form' | 'success'>('form');
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
   const [refNumber, setRefNumber] = useState<string>('');
+  const [submittedMailtoUrl, setSubmittedMailtoUrl] = useState<string>('');
+  const [submittedGmailUrl, setSubmittedGmailUrl] = useState<string>('');
+  const [submittedSummary, setSubmittedSummary] = useState<string>('');
+  const [copied, setCopied] = useState(false);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [name, setName] = useState('');
@@ -38,22 +51,113 @@ export const DealSubmissionModal: React.FC<DealSubmissionModalProps> = ({
     if (isOpen) {
       setCategory(initialCategory);
       setStep('form');
+      setCopied(false);
       if (prefillData?.totalDebt) {
         setLoanAmount(`$${(prefillData.totalDebt / 1000000).toFixed(2)}M`);
       } else if (prefillData?.seniorFacility) {
         setLoanAmount(`$${(prefillData.seniorFacility / 1000000).toFixed(2)}M`);
+      } else {
+        setLoanAmount('$10,000,000');
       }
       if (prefillData?.grv) {
         setGrvInput(`$${(prefillData.grv / 1000000).toFixed(1)}M`);
+      } else {
+        setGrvInput('$35,000,000');
       }
     }
   }, [isOpen, initialCategory, prefillData]);
+
+  const composeDealEmail = (referenceId?: string) => {
+    const categoryLabel = CATEGORY_LABELS[category];
+    const subjectParts = [
+      'Capital 61 Deal Submission',
+      categoryLabel,
+      projectName && category === 'project_finance' ? projectName : entityName || name || loanAmount,
+    ].filter(Boolean);
+
+    const subject = referenceId
+      ? `[${referenceId}] ${subjectParts.join(' — ')}`
+      : subjectParts.join(' — ');
+
+    const lines: string[] = [
+      'Hi Steven,',
+      '',
+      'Please find my financing brief submitted via Capital 61:',
+      '',
+      ...(referenceId ? [`Reference: ${referenceId}`] : []),
+      `Category: ${categoryLabel}`,
+      `Target Facility / Loan Amount: ${loanAmount}`,
+    ];
+
+    if (category === 'project_finance') {
+      if (projectName) lines.push(`Project Name: ${projectName}`);
+      lines.push(`DA Status: ${daStatus}`);
+      if (grvInput) lines.push(`Gross Realisation Value (GRV): ${grvInput}`);
+    } else if (category === 'business_loan') {
+      lines.push(`Facility Purpose: ${businessPurpose}`);
+    } else {
+      lines.push(`Loan Objective: ${homePurpose}`);
+    }
+
+    lines.push('');
+    lines.push('Contact Details:');
+    if (name) lines.push(`Name: ${name}`);
+    if (entityName) lines.push(`Borrowing Entity: ${entityName}`);
+    if (phone) lines.push(`Phone: ${phone}`);
+    if (email) lines.push(`Email: ${email}`);
+
+    if (uploadedFileName) {
+      lines.push('');
+      lines.push(`Selected Attachment (please attach manually in email): ${uploadedFileName}`);
+    }
+
+    if (notes.trim()) {
+      lines.push('');
+      lines.push('Additional Notes:');
+      lines.push(notes.trim());
+    }
+
+    const body = lines.join('\n');
+    const encodedSubject = encodeURIComponent(subject);
+    const encodedBody = encodeURIComponent(body);
+    const mailtoUrl = `mailto:${CREDIT_DESK_EMAIL}?subject=${encodedSubject}&body=${encodedBody}`;
+    const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(
+      CREDIT_DESK_EMAIL
+    )}&su=${encodedSubject}&body=${encodedBody}`;
+
+    return { subject, body, mailtoUrl, gmailUrl };
+  };
+
+  const liveMailtoUrl = useMemo(
+    () => composeDealEmail().mailtoUrl,
+    [
+      category,
+      loanAmount,
+      projectName,
+      daStatus,
+      grvInput,
+      businessPurpose,
+      homePurpose,
+      name,
+      entityName,
+      phone,
+      email,
+      uploadedFileName,
+      notes,
+    ]
+  );
 
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setRefNumber(`C61-${Math.floor(100000 + Math.random() * 900000)}`);
+    const nextRef = `C61-${Math.floor(100000 + Math.random() * 900000)}`;
+    const { body, mailtoUrl, gmailUrl } = composeDealEmail(nextRef);
+
+    setRefNumber(nextRef);
+    setSubmittedMailtoUrl(mailtoUrl);
+    setSubmittedGmailUrl(gmailUrl);
+    setSubmittedSummary(`To: ${CREDIT_DESK_EMAIL}\n\n${body}`);
     setStep('success');
   };
 
@@ -61,6 +165,16 @@ export const DealSubmissionModal: React.FC<DealSubmissionModalProps> = ({
     const file = e.target.files?.[0];
     if (file) {
       setUploadedFileName(file.name);
+    }
+  };
+
+  const handleCopyBrief = async () => {
+    try {
+      await navigator.clipboard.writeText(submittedSummary);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
     }
   };
 
@@ -97,7 +211,16 @@ export const DealSubmissionModal: React.FC<DealSubmissionModalProps> = ({
                 Submit a Financing Request
               </h3>
               <p className="text-xs text-[#9A9CA3] mt-1.5">
-                Indicative terms issued within 24 to 48 business hours.
+                Submissions are prepared directly for{' '}
+                <a
+                  href={liveMailtoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#D4B06A] hover:underline font-medium"
+                >
+                  {CREDIT_DESK_EMAIL}
+                </a>
+                .
               </p>
             </div>
 
@@ -294,7 +417,7 @@ export const DealSubmissionModal: React.FC<DealSubmissionModalProps> = ({
                   <UploadCloud className="w-4 h-4 text-[#D4B06A] mx-auto mb-1.5" />
                   <span className="text-xs text-[#F5F3EF]/85 block">
                     {uploadedFileName
-                      ? `${uploadedFileName} attached`
+                      ? `${uploadedFileName} selected (attach in email client)`
                       : 'Attach Feasibility or Information Memorandum (Optional)'}
                   </span>
                 </button>
@@ -311,14 +434,28 @@ export const DealSubmissionModal: React.FC<DealSubmissionModalProps> = ({
                 />
               </div>
 
-              <button
-                type="submit"
-                className="w-full py-3.5 rounded-full text-xs font-semibold text-[#07080A] bg-[#D4B06A] hover:bg-[#E5C787] transition-colors flex items-center justify-center gap-2 cursor-pointer"
-                id="btn-submit-deal-form"
-              >
-                <span>Submit to Credit Committee</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
+              <div className="space-y-3 pt-1">
+                <button
+                  type="submit"
+                  className="w-full py-3.5 rounded-full text-xs font-semibold text-[#07080A] bg-[#D4B06A] hover:bg-[#E5C787] transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                  id="btn-submit-deal-form"
+                >
+                  <span>Submit &amp; Email</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+
+                <div className="text-center">
+                  <a
+                    href={liveMailtoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs text-[#9A9CA3] hover:text-[#D4B06A] transition-colors"
+                  >
+                    <Mail className="w-3.5 h-3.5 text-[#D4B06A]" />
+                    <span>Or email {CREDIT_DESK_EMAIL} directly</span>
+                  </a>
+                </div>
+              </div>
             </form>
           </div>
         ) : (
@@ -328,14 +465,19 @@ export const DealSubmissionModal: React.FC<DealSubmissionModalProps> = ({
             </div>
 
             <h3 className="text-2xl font-semibold text-[#F5F3EF]">
-              Financing Brief Received
+              Email Brief Prepared
             </h3>
 
             <p className="text-xs text-[#9A9CA3] max-w-md mx-auto leading-relaxed">
-              A Senior Lending Director will review your submission and contact you within 24 business hours.
+              Your financing brief is ready for{' '}
+              <span className="text-[#F5F3EF] font-medium">{CREDIT_DESK_EMAIL}</span>. Send it via your mail app, Gmail, or copy the brief below.
             </p>
 
             <div className="p-5 rounded-2xl bg-[#0A0B0E] border border-white/[0.08] max-w-sm mx-auto text-left space-y-2.5 text-xs">
+              <div className="flex justify-between">
+                <span className="text-[#9A9CA3]">Recipient</span>
+                <span className="text-[#F5F3EF] font-medium">{CREDIT_DESK_EMAIL}</span>
+              </div>
               <div className="flex justify-between">
                 <span className="text-[#9A9CA3]">Reference</span>
                 <span className="font-mono tabular-nums text-[#D4B06A] font-semibold">
@@ -344,23 +486,51 @@ export const DealSubmissionModal: React.FC<DealSubmissionModalProps> = ({
               </div>
               <div className="flex justify-between">
                 <span className="text-[#9A9CA3]">Category</span>
-                <span className="capitalize text-[#F5F3EF]">{category.replace('_', ' ')}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#9A9CA3]">Turnaround</span>
-                <span className="text-[#F5F3EF]">24–48 Hours</span>
+                <span className="text-[#F5F3EF]">{CATEGORY_LABELS[category]}</span>
               </div>
             </div>
 
-            <button
-              onClick={() => {
-                setStep('form');
-                onClose();
-              }}
-              className="px-8 py-2.5 rounded-full text-xs font-semibold text-[#07080A] bg-[#D4B06A] hover:bg-[#E5C787] cursor-pointer"
-            >
-              Done
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              <a
+                href={submittedMailtoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-5 py-2.5 rounded-full text-xs font-semibold text-[#07080A] bg-[#D4B06A] hover:bg-[#E5C787] transition-colors inline-flex items-center justify-center gap-2"
+              >
+                <Mail className="w-3.5 h-3.5" />
+                <span>Open Mail App</span>
+              </a>
+
+              <a
+                href={submittedGmailUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-5 py-2.5 rounded-full text-xs font-semibold text-[#F5F3EF] bg-white/[0.06] border border-white/[0.1] hover:border-[#D4B06A]/50 transition-colors inline-flex items-center justify-center gap-2"
+              >
+                <ExternalLink className="w-3.5 h-3.5 text-[#D4B06A]" />
+                <span>Open in Gmail</span>
+              </a>
+
+              <button
+                type="button"
+                onClick={handleCopyBrief}
+                className="px-5 py-2.5 rounded-full text-xs font-semibold text-[#F5F3EF] bg-white/[0.06] border border-white/[0.1] hover:border-[#D4B06A]/50 transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {copied ? <Check className="w-3.5 h-3.5 text-[#D4B06A]" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copied ? 'Copied Brief' : 'Copy Brief'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setStep('form');
+                  onClose();
+                }}
+                className="px-4 py-2.5 text-xs font-medium text-[#9A9CA3] hover:text-[#F5F3EF] cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
           </div>
         )}
       </div>
